@@ -85,6 +85,28 @@ def run(m, n, T, n_therm=1000, n_meas=5000):
         "M_series": M_series
     }
 
+# для сбора произвольных метрик
+
+# Основной запуск для заданных размеров (m, n) и температуры T
+def run_metrics(m, n, T, metr, n_therm=1000, n_meas=5000):
+    spins = init_lattice(m, n, mode="random")
+    metr.init_lattice(spins)
+
+    exp_table = {4: math.exp(-4.0 / T), 8: math.exp(-8.0 / T)}
+
+    # 1. разогрев
+    for _ in range(n_therm):
+        sweep(spins, m, n, exp_table)
+
+    # 2. Измерения
+
+    for step in range(n_meas):
+        sweep(spins, m, n, exp_table)
+        metr.record_step(step)
+
+    return metr.get_results()
+
+
 # квадратная решетка m = n
 if __name__ == "__main__":
     m = n = 16
