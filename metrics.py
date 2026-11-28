@@ -1,3 +1,6 @@
+from statistics import fmean
+
+
 class base_calculator:
     name = "Base"
 
@@ -76,4 +79,5 @@ class magneto_calculator(base_calculator):
         return total / (len(self.steps) * self.size_m * self.size_n)
 
     def get_results(self):
-        return sum(abs(magneto) for step, magneto in self.steps)
+        mean_abs_m = fmean(abs(magneto) for _, magneto in self.steps)
+        return mean_abs_m / (self.size_m * self.size_n)
