@@ -148,7 +148,7 @@ metr_module.run_metrics = run_metrics_hex
 
 if __name__ == "__main__":
     config = {
-        "": {
+        "stage3_lattices": {
             "variables": ["scheme", "T"],
             "scheme": ["without_center", "with_center"],
             "T": [0.5, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0, 3.6, 4.2],
@@ -160,4 +160,4 @@ if __name__ == "__main__":
 
     m = metricizer([hex_energy_calculator, hex_magneto_calculator, center_correlation_calculator], config)
     m.run_table()
-    m.show("hex_center_study", x="T")
+    m.show("stage3_lattices", x="T")
