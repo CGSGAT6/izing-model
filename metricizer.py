@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 from metrics import energy_calculator, magneto_calculator
 import copy
 from itertools import product
+from math import floor, prod
 
 def leaves(tree, depth, path=()):
     if depth == 0:
@@ -17,6 +18,13 @@ def build_structure(configuration, names):
         tmp = {e: copy.deepcopy(result) for e in configuration[var]}
         result = tmp
     return result
+
+def print_progress(name, done, total):
+    width = 28
+    filled = width * done // total
+    bar = "█" * filled + "░" * (width - filled)
+    print(f"\r{name} [{bar}] {done}/{total} ({done / total:.0%})",
+          end="\n" if done == total else "", flush=True)
 
 class metricizer:
     def __init__(self, calculator_list, config):
@@ -66,7 +74,11 @@ class metricizer:
                      if key != "variables" and key not in variables}
             rows = []
 
-            for values in product(*ranges):
+            total = prod(len(values) for values in ranges)
+            if total:
+                print_progress(name, 0, total)
+
+            for done, values in enumerate(product(*ranges), start=1):
                 params = {
                     "n_therm": DEFAULT_N_THERM,
                     "n_meas": DEFAULT_N_MEAS,
@@ -76,6 +88,7 @@ class metricizer:
                 self.calculator_instance_list = [cl() for cl in self.calculator_list]
                 metrics = run_metrics(params, self)        
                 rows.append({**params, **metrics})
+                print_progress(name, done, total);
             results[name] = rows
 
         self.results = self.results_table = results
@@ -128,31 +141,14 @@ class metricizer:
 
 if __name__ == "__main__":
     m = metricizer([energy_calculator, magneto_calculator], {
-        "run_temperature" : {
-            "variables" : ["T"],
-            "n" : 16,
-            "m" : 16,
-            "T" : [1.5, 1.8, 2.0, 2.1, 2.2, 2.27, 2.35, 2.5, 2.8, 3.2, 3.6]    
-        },
-        
         "run_n_temperature" : {
             "variables" : ["T", "n"],
-            "n" : [2, 4, 8, 16, 32],
+            "n" : [x for x in range(2, 32, 4)],
             "m" : 32,
             "T" : [1.5, 1.8, 2.0, 2.1, 2.2, 2.27, 2.35, 2.5, 2.8, 3.2, 3.6]    
-        },
-        "run_warmup": {
-            "variables": ["n_therm"],
-            "m": 16,
-            "n": 16,
-            "T": 2.27,
-            "n_therm": [0, 5, 10, 20, 50, 100, 200, 500, 1000, 10000],
-            "n_meas": 100,
-        }
-    })
+
+    }})
     
     m.run_table()
-    m.show("run_warmup", x="n_therm")
-    m.show("run_temperature", x="T")
     m.show("run_n_temperature", x="T")
     m.show("run_n_temperature", x="n")
