@@ -7,7 +7,7 @@ class base_calculator:
     def __init__(self, name):
         self.name = name
 
-    def init_lattice(self, n, m, lattice):
+    def init_lattice(self, m, n, lattice):
         self.lattice = lattice
         self.size_n = n
         self.size_m = m
@@ -22,8 +22,8 @@ class energy_calculator(base_calculator):
     def __init__(self):
         self.E = 0
 
-    def init_lattice(self, n, m, lattice):
-        super().init_lattice(n, m, lattice)
+    def init_lattice(self, m, n, lattice):
+        super().init_lattice(m, n, lattice)
         self.recalculate_energy()
 
     def recalculate_energy(self):
@@ -56,8 +56,8 @@ class magneto_calculator(base_calculator):
     def __init__(self):
         self.M = 0
 
-    def init_lattice(self, n, m, lattice):
-        super().init_lattice(n, m, lattice)
+    def init_lattice(self, m, n, lattice):
+        super().init_lattice(m, n, lattice)
         self.recalculate_magneto()
 
     def recalculate_magneto(self):
