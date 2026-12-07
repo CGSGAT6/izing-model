@@ -69,24 +69,50 @@ if __name__ == "__main__":
               f"c = {c:.4f} (точно {c_exact(T):.4f})")
 
     # графики
-    T_fine = [0.5 + 0.02 * k for k in range(176)]
+    # Единицы: J = 1, k_B = 1, поэтому T измеряется в J/k_B, энергия в J,
+    # теплоёмкость на спин в k_B.
+    T_fine = [0.5 + 0.01 * k for k in range(351)]   # 0.50 ... 4.00
+    T_peak = max(T_fine, key=c_exact)                 # максимум точной c(T), ≈ 0.83
 
-    plt.figure(figsize=(11, 4))
 
-    plt.subplot(1, 2, 1)
-    plt.plot(temps, e_mc, "o", label="Монте-Карло")
-    plt.plot(T_fine, [e_exact(T) for T in T_fine], "-", label="точное решение")
-    plt.xlabel("T")
-    plt.ylabel("энергия на спин e")
-    plt.legend()
+    def setup_axes(ax):
+        """Основная и мелкая сетка, чтобы по графику можно было снять значения."""
+        ax.minorticks_on()
+        ax.grid(which="major", color="0.70", linewidth=0.8)
+        ax.grid(which="minor", color="0.88", linewidth=0.5, linestyle=":")
+        ax.set_axisbelow(True)
 
-    plt.subplot(1, 2, 2)
-    plt.plot(temps, c_mc, "o", label="Монте-Карло")
-    plt.plot(T_fine, [c_exact(T) for T in T_fine], "-", label="точное решение")
-    plt.xlabel("T")
-    plt.ylabel("теплоёмкость на спин c")
-    plt.legend()
 
-    plt.tight_layout()
-    plt.savefig("ising_simple.png", dpi=150)
+    fig, (ax_e, ax_c) = plt.subplots(1, 2, figsize=(12, 4.6))
+
+    # энергия
+    ax_e.plot(T_fine, [e_exact(T) for T in T_fine], "-", color="tab:orange",
+              label=r"точное решение ($N\to\infty$): $e=-\tanh(J/k_\mathrm{B}T)$")
+    ax_e.plot(temps, e_mc, "o", color="tab:blue",
+              label=f"Монте-Карло, кольцо из N = {N} спинов")
+    ax_e.axhline(-1, color="gray", linestyle="--", linewidth=1,
+                 label=r"основное состояние: $e_0=-J$")
+    ax_e.set_xlabel(r"Температура $T$, $J/k_\mathrm{B}$")
+    ax_e.set_ylabel(r"Энергия на спин $e=\langle E\rangle/N$, $J$")
+    ax_e.set_title("а) Удельная энергия одномерной цепочки")
+    ax_e.set_ylim(-1.05, -0.2)
+    ax_e.legend(loc="lower right")
+    setup_axes(ax_e)
+
+    # теплоёмкость
+    ax_c.plot(T_fine, [c_exact(T) for T in T_fine], "-", color="tab:orange",
+              label=r"точное решение ($N\to\infty$): "
+                    r"$c=\dfrac{(J/k_\mathrm{B}T)^2}{\cosh^2(J/k_\mathrm{B}T)}$")
+    ax_c.plot(temps, c_mc, "o", color="tab:blue",
+              label=f"Монте-Карло, кольцо из N = {N} спинов")
+    ax_c.axvline(T_peak, color="gray", linestyle="--", linewidth=1,
+                 label=f"максимум точной кривой, T ≈ {T_peak:.2f}")
+    ax_c.set_xlabel(r"Температура $T$, $J/k_\mathrm{B}$")
+    ax_c.set_ylabel(r"Теплоёмкость на спин $c$, $k_\mathrm{B}$")
+    ax_c.set_title("б) Удельная теплоёмкость одномерной цепочки")
+    ax_c.legend(loc="upper right")
+    setup_axes(ax_c)
+
+    fig.tight_layout()
+    fig.savefig("ising_simple.png", dpi=200)
     plt.show()
