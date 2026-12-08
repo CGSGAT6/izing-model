@@ -2,6 +2,7 @@ import random
 import math
 from itertools import product
 import matplotlib.pyplot as plt
+from matplotlib.legend_handler import HandlerTuple
 import metricizer as metr_module
 from metricizer import metricizer
 from metrics import base_calculator, magneto_calculator
@@ -48,6 +49,15 @@ def build_hex_schemes(scheme="with_center", radius=1):
         adj.append(nbrs)
 
     return adj, edges, center_idx
+
+
+def opposite_pair(scheme="with_center", radius=1):
+    """Индексы двух противоположных вершин шестиугольника (-radius, 0) и (radius, 0).
+    Узлы нумеруются так же, как в build_hex_schemes (отсортированный список координат)."""
+    nodes = sorted((q, r) for q in range(-radius, radius + 1) for r in range(-radius, radius + 1)
+                   if abs(q + r) <= radius
+                   and not (scheme == "without_center" and (q - r) % 3 == 0))
+    return nodes.index((-radius, 0)), nodes.index((radius, 0))
 
 # 1. Калькулятор удельной энергии для плоской схемы
 class hex_energy_calculator(base_calculator):
@@ -106,6 +116,37 @@ class center_correlation_calculator(base_calculator):
     def get_results(self):
         return sum(val for _, val in self.steps) / len(self.steps)
 
+# 4. Корреляция противоположных вершин — одна и та же величина для обеих схем
+class opposite_correlation_calculator(base_calculator):
+    name = "OppCorr"
+
+    def __init__(self):
+        self.opp_pair = None
+
+    def init_lattice(self, m, n, lattice):
+        super().init_lattice(1, len(lattice), lattice)
+
+    def record_step(self, step):
+        i, j = self.opp_pair
+        self.steps.append([step, self.lattice[i] * self.lattice[j]])
+
+    def get_results(self):
+        return sum(val for _, val in self.steps) / len(self.steps)
+
+# 5. Теплоёмкость на спин по флуктуациям энергии: c = (<E^2> - <E>^2) / (N T^2)
+class hex_heat_calculator(hex_energy_calculator):
+    name = "Heat"
+
+    def __init__(self):
+        super().__init__()
+        self.temperature = None
+
+    def get_results(self):
+        energies = [energy for _, energy in self.steps]
+        mean_E = sum(energies) / len(energies)
+        mean_E2 = sum(e * e for e in energies) / len(energies)
+        return (mean_E2 - mean_E ** 2) / (self.size_n * self.temperature ** 2)
+
 # Алгоритм Метрополиса по узлам выбранной схемы
 def sweep_hex(spins, adj, exp_table):
     N = len(spins)
@@ -133,6 +174,10 @@ def run_metrics_hex(config, metr):
             calc.edges = edges
         if hasattr(calc, "center_idx"):
             calc.center_idx = center_idx
+        if hasattr(calc, "opp_pair"):
+            calc.opp_pair = opposite_pair(scheme, radius)
+        if hasattr(calc, "temperature"):
+            calc.temperature = T
 
     metr.init_lattice(spins, 1, N)
     exp_table = {dE: math.exp(-float(dE) / T) for dE in (2, 4, 6, 8, 10, 12)}
@@ -152,8 +197,9 @@ metr_module.run_metrics = run_metrics_hex
 # Наблюдаемые определены так же, как в калькуляторах выше.
 def exact_averages(scheme, T, radius=1):
     adj, edges, center_idx = build_hex_schemes(scheme=scheme, radius=radius)
+    i_opp, j_opp = opposite_pair(scheme, radius)
     N = len(adj)
-    Z = sum_E = sum_absM = sum_corr = 0.0
+    Z = sum_E = sum_E2 = sum_absM = sum_corr = sum_opp = 0.0
     for spins in product((-1, 1), repeat=N):
         E = -sum(spins[u] * spins[v] for u, v in edges)
         w = math.exp(-E / T)
@@ -164,9 +210,16 @@ def exact_averages(scheme, T, radius=1):
                        if idx != center_idx) / (N - 1)
         Z += w
         sum_E += w * E
+        sum_E2 += w * E * E
         sum_absM += w * abs(sum(spins))
         sum_corr += w * corr
-    return {"Energy": sum_E / Z / N, "Magneto": sum_absM / Z / N, "CenterCorr": sum_corr / Z}
+        sum_opp += w * spins[i_opp] * spins[j_opp]
+    mean_E, mean_E2 = sum_E / Z, sum_E2 / Z
+    return {"Energy": mean_E / N,
+            "Heat": (mean_E2 - mean_E ** 2) / (N * T ** 2),
+            "Magneto": sum_absM / Z / N,
+            "CenterCorr": sum_corr / Z,
+            "OppCorr": sum_opp / Z}
 
 
 def setup_axes(ax):
@@ -175,6 +228,8 @@ def setup_axes(ax):
     ax.grid(which="major", color="0.70", linewidth=0.8)
     ax.grid(which="minor", color="0.88", linewidth=0.5, linestyle=":")
     ax.set_axisbelow(True)
+    ax.set_xlabel(r"Температура $T$, $J/k_\mathrm{B}$")
+    ax.set_xlim(0.4, 4.3)
 
 
 if __name__ == "__main__":
@@ -189,67 +244,96 @@ if __name__ == "__main__":
         }
     }
 
-    m = metricizer([hex_energy_calculator, hex_magneto_calculator, center_correlation_calculator], config)
+    m = metricizer([hex_energy_calculator, hex_heat_calculator, hex_magneto_calculator,
+                    center_correlation_calculator, opposite_correlation_calculator], config)
     rows = m.run_table()["stage3_lattices"]
 
     # Графики. Единицы: J = 1, k_B = 1, магнитный момент спина mu = 1.
     T_fine = [0.4 + 0.01 * k for k in range(391)]      # 0.40 ... 4.30
     schemes = {
         "without_center": {"color": "tab:blue",
-                           "name": "кольцо из 6 спинов (6 связей)",
-                           "corr": r"кольцо: $\langle s_1 s_4\rangle$ (противоположные вершины)",
-                           "e0": -1.0, "e0_text": r"$e_0=-6J/6=-J$"},
+                           "name": "кольцо из 6 спинов",
+                           "e0": -1.0, "e0_text": r"$e_0=-J$"},
         "with_center": {"color": "tab:orange",
-                        "name": "6 треугольников с центром (7 спинов, 12 связей)",
-                        "corr": r"с центром: $\langle s_\mathrm{ц}\, s_\mathrm{кр}\rangle$ (центр — вершина)",
+                        "name": "6 треугольников с центром",
                         "e0": -12 / 7, "e0_text": r"$e_0=-12J/7\approx-1.714J$"},
     }
-
-    fig, axs = plt.subplots(3, 1, figsize=(11, 13), sharex=True)
-    ylabels = {
-        "Energy": r"Энергия на спин $e=\langle E\rangle/N$, $J$",
-        "Magneto": r"Намагниченность на спин $|m|=\langle|M|\rangle/N$",
-        "CenterCorr": r"Спин-спиновая корреляция $\langle s_i s_j\rangle$",
-    }
-    titles = {
-        "Energy": "а) Удельная энергия",
-        "Magneto": "б) Средний модуль намагниченности",
-        "CenterCorr": "в) Корреляция спинов",
-    }
-
-    for scheme, style in schemes.items():
+    mc = {}       # точки Монте-Карло: scheme -> (temps, rows)
+    exact = {}    # точный перебор: scheme -> список словарей на сетке T_fine
+    for scheme in schemes:
         pts = sorted((row["T"], row) for row in rows if row["scheme"] == scheme)
-        temps = [T for T, _ in pts]
-        exact = [exact_averages(scheme, T) for T in T_fine]
-        for ax, key in zip(axs, ["Energy", "Magneto", "CenterCorr"]):
-            name = style["corr"] if key == "CenterCorr" else style["name"]
-            ax.plot(T_fine, [d[key] for d in exact], "-", color=style["color"], linewidth=1.2,
-                    label=f"точный перебор: {name}")
-            ax.plot(temps, [row[key] for _, row in pts], "o", color=style["color"],
-                    markeredgecolor="black", markeredgewidth=0.6,
-                    label=f"Монте-Карло: {name}")
-        axs[0].axhline(style["e0"], color=style["color"], linestyle=":", linewidth=1.2,
-                       label="основное состояние: " + style["e0_text"])
+        mc[scheme] = ([T for T, _ in pts], [row for _, row in pts])
+        exact[scheme] = [exact_averages(scheme, T) for T in T_fine]
 
-    # При T -> бесконечности все 2^N конфигураций равновероятны: <|M|>/N = 0.3125 для N = 6 и N = 7.
-    axs[1].axhline(0.3125, color="gray", linestyle="--", linewidth=1,
-                   label=r"предел $T\to\infty$: $|m|=0.3125$ (одинаков для $N=6$ и $N=7$)")
-    axs[2].axhline(0, color="gray", linestyle="--", linewidth=1,
-                   label=r"предел $T\to\infty$: корреляция $\to 0$")
+    def plot_pair(ax, key, scheme, label, linestyle="-", marker="o"):
+        """Линия — точный перебор, маркеры — Монте-Карло, один цвет на схему.
+        В легенду попадает одна строка, где линия и маркер нарисованы вместе."""
+        style = schemes[scheme]
+        temps, mc_rows = mc[scheme]
+        line, = ax.plot(T_fine, [d[key] for d in exact[scheme]], linestyle,
+                        color=style["color"], linewidth=1.3)
+        dots, = ax.plot(temps, [row[key] for row in mc_rows], marker, color=style["color"],
+                        markeredgecolor="black", markeredgewidth=0.6, linestyle="none")
+        ax.legend_items.append(((line, dots), label))
 
-    for ax, key in zip(axs, ["Energy", "Magneto", "CenterCorr"]):
-        ax.set_ylabel(ylabels[key])
-        ax.set_title(titles[key])
+    def add_legend(ax, **kwargs):
+        handles = [h for h, _ in ax.legend_items] + ax.get_legend_handles_labels()[0]
+        labels = [l for _, l in ax.legend_items] + ax.get_legend_handles_labels()[1]
+        ax.legend(handles, labels, handler_map={tuple: HandlerTuple(ndivide=None)},
+                  title="линии — точный перебор, точки — Монте-Карло",
+                  title_fontsize=8.5, fontsize=9, **kwargs)
+
+    # ---------- Рисунок 1: энергия и теплоёмкость ----------
+    fig1, (ax_e, ax_c) = plt.subplots(2, 1, figsize=(10, 9.5))
+    ax_e.legend_items, ax_c.legend_items = [], []
+    for scheme, style in schemes.items():
+        plot_pair(ax_e, "Energy", scheme, style["name"])
+        ax_e.axhline(style["e0"], color=style["color"], linestyle=":", linewidth=1.2,
+                     label="основное состояние: " + style["e0_text"])
+        plot_pair(ax_c, "Heat", scheme, style["name"])
+        T_peak, peak = max(zip(T_fine, exact[scheme]), key=lambda x: x[1]["Heat"])
+        ax_c.axvline(T_peak, color=style["color"], linestyle="--", linewidth=1,
+                     label=f"максимум $c$: T ≈ {T_peak:.2f}")
+    ax_e.set_ylabel(r"Энергия на спин $e=\langle E\rangle/N$, $J$")
+    ax_e.set_title("а) Удельная энергия")
+    ax_e.set_ylim(-1.85, 0)
+    add_legend(ax_e, loc="lower right")
+    ax_c.set_ylabel(r"Теплоёмкость на спин $c=(\langle E^2\rangle-\langle E\rangle^2)/(Nk_\mathrm{B}T^2)$, $k_\mathrm{B}$")
+    ax_c.set_title("б) Удельная теплоёмкость")
+    ax_c.set_ylim(0, 0.62)
+    add_legend(ax_c, loc="upper right")
+    for ax in (ax_e, ax_c):
         setup_axes(ax)
-    axs[0].set_ylim(-1.85, 0)
-    axs[0].legend(loc="lower right", fontsize=8.5, ncol=1)
-    axs[1].set_ylim(0.25, 1.03)
-    axs[1].legend(loc="upper right", fontsize=8.5)
-    axs[2].set_ylim(-0.05, 1.05)
-    axs[2].legend(loc="upper right", fontsize=8.5)
-    axs[2].set_xlabel(r"Температура $T$, $J/k_\mathrm{B}$")
-    axs[2].set_xlim(0.4, 4.3)
+    fig1.tight_layout()
+    fig1.savefig("ising_stage3_energy.png", dpi=200)
 
-    fig.tight_layout()
-    fig.savefig("ising_stage3.png", dpi=200)
+    # ---------- Рисунок 2: намагниченность и корреляции ----------
+    fig2, (ax_m, ax_g) = plt.subplots(2, 1, figsize=(10, 9.5))
+    ax_m.legend_items, ax_g.legend_items = [], []
+    for scheme, style in schemes.items():
+        plot_pair(ax_m, "Magneto", scheme, style["name"])
+        plot_pair(ax_g, "OppCorr", scheme,
+                  f"{style['name']}: противоположные вершины")
+    # корреляция центр — вершина есть только у схемы с центром
+    plot_pair(ax_g, "CenterCorr", "with_center",
+              "с центром: центр — вершина",
+              linestyle="--", marker="s")
+    # При T -> бесконечности все 2^N конфигураций равновероятны: <|M|>/N = 0.3125 для N = 6 и N = 7.
+    ax_m.axhline(0.3125, color="gray", linestyle="--", linewidth=1,
+                 label=r"предел $T\to\infty$: $|m|=0.3125$ (для $N=6$ и $N=7$)")
+    ax_g.axhline(0, color="gray", linestyle="--", linewidth=1,
+                 label=r"предел $T\to\infty$: корреляция $\to 0$")
+    ax_m.set_ylabel(r"Намагниченность на спин $|m|=\langle|M|\rangle/N$")
+    ax_m.set_title("а) Средний модуль намагниченности")
+    ax_m.set_ylim(0.25, 1.03)
+    add_legend(ax_m, loc="upper right")
+    ax_g.set_ylabel(r"Спин-спиновая корреляция $\langle s_i s_j\rangle$")
+    ax_g.set_title("б) Корреляция спинов")
+    ax_g.set_ylim(-0.05, 1.05)
+    add_legend(ax_g, loc="upper right")
+    for ax in (ax_m, ax_g):
+        setup_axes(ax)
+    fig2.tight_layout()
+    fig2.savefig("ising_stage3_order.png", dpi=200)
+
     plt.show()
